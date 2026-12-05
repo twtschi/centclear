@@ -1,0 +1,4 @@
+balance_transaction_id,created,available_on,currency,gross,fee,net,reporting_category,source_id,description,payout_id,payout_expected_arrival_date,payout_status
+txn_001,2026-08-29 12:00:00,2026-09-01,usd,500.00,14.80,485.20,charge,ch_001,Order #S-501,po_9001,2026-09-01,paid
+txn_002,2026-08-29 15:10:00,2026-09-01,usd,-50.00,0.00,-50.00,refund,re_001,Partial Refund #S-501,po_9001,2026-09-01,paid
+txn_003,2026-09-02 09:00:00,2026-09-04,usd,200.00,9.80,190.20,charge,ch_002,Intl Card Order #S-502,po_9002,2026-09-04,paid

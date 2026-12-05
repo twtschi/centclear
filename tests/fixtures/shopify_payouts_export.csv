@@ -1,0 +1,4 @@
+Payout Date,Status,Charges,Refunds,Adjustments,Marketplace Sales Tax,Advances,Reserved Funds,Fees,Retried Amount,Total,Currency,Bank Reference,Payout ID
+2026-08-28,paid,250.00,-20.00,0.00,0.00,0.00,0.00,-7.85,0.00,222.15,USD,SHP-REF-8801,SHP-20260828-01
+2026-09-02,paid,180.00,0.00,-15.00,0.00,0.00,0.00,-5.52,0.00,159.48,USD,SHP-REF-8802,SHP-20260902-01
+2026-09-04,paid,100.00,0.00,0.00,0.00,0.00,0.00,-3.20,0.00,96.80,USD,SHP-REF-8803,SHP-20260904-01

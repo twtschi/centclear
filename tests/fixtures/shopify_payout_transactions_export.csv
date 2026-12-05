@@ -1,0 +1,7 @@
+Transaction Date,Type,Order,Card Brand,Card Source,Payout Status,Payout Date,Available On,Amount,Fee,Net,Checkout,Payment Method Name,Presentment Amount,Presentment Currency,Currency,Payout ID
+2026-08-26 10:15:00 -0400,charge,#1001,visa,online,paid,2026-08-28,2026-08-28,150.00,4.65,145.35,chk_1001,shopify_payments,150.00,USD,USD,SHP-20260828-01
+2026-08-26 14:20:00 -0400,charge,#1002,mastercard,online,paid,2026-08-28,2026-08-28,100.00,3.20,96.80,chk_1002,shopify_payments,100.00,USD,USD,SHP-20260828-01
+2026-08-27 09:05:00 -0400,refund,#1001,visa,online,paid,2026-08-28,2026-08-28,-20.00,0.00,-20.00,chk_1001r,shopify_payments,-20.00,USD,USD,SHP-20260828-01
+2026-08-31 11:00:00 -0400,charge,#1003,amex,online,paid,2026-09-02,2026-09-02,180.00,5.52,174.48,chk_1003,shopify_payments,180.00,USD,USD,SHP-20260902-01
+2026-09-01 16:40:00 -0400,dispute,#1002,mastercard,online,paid,2026-09-02,2026-09-02,-15.00,0.00,-15.00,chk_1002d,shopify_payments,-15.00,USD,USD,SHP-20260902-01
+2026-09-03 08:30:00 -0400,charge,#1004,visa,online,paid,2026-09-04,2026-09-04,100.00,3.20,96.80,chk_1004,shopify_payments,100.00,USD,USD,SHP-20260904-01
