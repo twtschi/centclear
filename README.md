@@ -35,3 +35,7 @@ CentClear exposes an open parser and exporter registry in `centclear.registry` (
 ## License
 
 MIT
+
+## Offline Browser Workbench & Local MCP
+
+Looking for a zero-upload multi-file browser workbench or Local MCP Server integration? See [CentClear Early Access](https://twtschi.github.io/tools-early-access/centclear/).
