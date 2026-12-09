@@ -46,6 +46,7 @@ class PayoutRecord:
     period_start: str = ""
     period_end: str = ""
     lines: tuple[PayoutLine, ...] = ()
+    unknown_minor: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
@@ -114,6 +115,9 @@ class ClearingRollForward:
     expected_ending_minor: int
     unmatched_payouts_minor: int
     variance_minor: int
+    component_variance_minor: int = 0
+    unmatched_bank_deposits_minor: int = 0
+    duplicate_payouts_minor: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

@@ -98,12 +98,20 @@ def parse_stripe_balance_csv(
                 )
             seen_txn_ids.add(txn_id)
 
-            if gross - fee_raw == net:
+            if fee_raw == 0:
+                fee_signed = 0
+                math_ok = gross == net
+            elif gross - fee_raw == net and (fee_raw > 0 or tx_type != "charge"):
                 fee_signed = -fee_raw
-            elif gross + fee_raw == net:
+                math_ok = True
+            elif gross + fee_raw == net and fee_raw < 0:
                 fee_signed = fee_raw
+                math_ok = True
             else:
-                fee_signed = -fee_raw
+                fee_signed = -abs(fee_raw) if tx_type == "charge" else -fee_raw
+                math_ok = False
+
+            if not math_ok:
                 anomalies.append(
                     Anomaly(
                         code="LINE_MATH_MISMATCH",
@@ -112,7 +120,7 @@ def parse_stripe_balance_csv(
                         currency=currency,
                         payout_id=payout_id,
                         reference_id=txn_id,
-                        amount_minor=net - (gross - fee_raw),
+                        amount_minor=net - (gross + fee_signed),
                         message=f"Stripe row {idx} ({txn_id}) math mismatch: gross={gross}, fee={fee_raw}, net={net}.",
                         details={"row": idx, "gross_minor": gross, "fee_raw_minor": fee_raw, "net_minor": net},
                     )
@@ -171,6 +179,7 @@ def parse_stripe_balance_csv(
         # Include standalone fee-category rows in fees
         standalone_fees = sum(l.gross_minor for l in group if l.tx_type == "fee")
         fees_total = fees + standalone_fees
+        unknown_minor = sum(l.gross_minor for l in group if l.category == "unknown")
         net_total = sum(l.net_minor for l in group)
         records.append(
             PayoutRecord(
@@ -188,6 +197,7 @@ def parse_stripe_balance_csv(
                 status=payout_statuses[pid],
                 bank_reference=pid if pid != "UNASSIGNED" else "",
                 lines=tuple(group),
+                unknown_minor=unknown_minor,
             )
         )
 

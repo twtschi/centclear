@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import re
 
+# ISO-4217 0-decimal currencies (plus MGA per Stripe/payment-gateway 0-decimal convention)
 ZERO_DECIMAL_CURRENCIES: frozenset[str] = frozenset({
-    "BIF", "CLP", "DJF", "GNF", "JPY", "KMF", "KRW", "MGA",
+    "BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW", "MGA",
     "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF",
 })
 
@@ -12,7 +13,7 @@ THREE_DECIMAL_CURRENCIES: frozenset[str] = frozenset({
     "BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND",
 })
 
-_AMOUNT_RE = re.compile(r"^\s*([+-]?)\s*([0-9]+)(?:\.([0-9]+))?\s*$")
+_AMOUNT_RE = re.compile(r"^\s*([+-]?)\s*(?:([0-9]+)(?:\.([0-9]+))?|\.([0-9]+))\s*$")
 
 
 def currency_exponent(currency: str) -> int:
@@ -43,8 +44,10 @@ def parse_minor_units(raw: str | int, currency: str = "USD") -> int:
     if not cleaned:
         return 0
 
+    in_parens = False
     negative = False
     if cleaned.startswith("(") and cleaned.endswith(")"):
+        in_parens = True
         negative = True
         cleaned = cleaned[1:-1].strip()
 
@@ -62,12 +65,15 @@ def parse_minor_units(raw: str | int, currency: str = "USD") -> int:
     if not match:
         raise ValueError(f"Invalid monetary amount: {raw!r}")
 
-    sign_str, whole_str, frac_str = match.groups()
+    sign_str, whole_str, frac_str, leading_dot_frac = match.groups()
+    if in_parens and sign_str == "-":
+        raise ValueError(f"Invalid double-negative monetary amount: {raw!r}")
     if sign_str == "-":
-        negative = not negative
+        negative = True
 
+    whole_part = whole_str or "0"
     exp = currency_exponent(currency)
-    frac = frac_str or ""
+    frac = frac_str if frac_str is not None else (leading_dot_frac or "")
 
     if len(frac) > exp:
         extra = frac[exp:]
@@ -80,7 +86,7 @@ def parse_minor_units(raw: str | int, currency: str = "USD") -> int:
         frac = frac.ljust(exp, "0")
 
     scale = 10 ** exp
-    minor = int(whole_str) * scale + (int(frac) if frac else 0)
+    minor = int(whole_part) * scale + (int(frac) if frac else 0)
     return -minor if negative and minor != 0 else minor
 
 

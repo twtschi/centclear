@@ -63,7 +63,7 @@ Add `--strict` in CI or automated checks to return exit code `1` whenever any `c
 | :--- | :---: | :--- |
 | `reconciliation_report.md` | Markdown | Executive summary, Clearing Account Roll-Forward proof table, Payout-to-Bank match log, and Anomaly Audit Log. |
 | `reconciliation_report.json` | JSON | Full deterministic machine-readable audit payload (exact minor-unit integers + formatted metadata) for downstream pipelines. |
-| `payout_summary.csv` | CSV | Flat per-payout table (`gross`, `refunds`, `fees`, `adjustments`, `reserve`, `tax`, `net`, `bank_reference`, `status`). |
+| `payout_summary.csv` | CSV | Flat per-payout table (`gross`, `refunds`, `fees`, `adjustments`, `reserve`, `tax`, `unknown`, `net`, `bank_reference`, `status`). |
 
 ---
 
@@ -152,9 +152,11 @@ Notice how CentClear catches both the `-$15.00` short deposit (`BNK-002`), the `
 
 | Decimal Precision | Minor Unit Scale | Supported Currencies |
 | :---: | :---: | :--- |
-| **0 decimals** | `10^0` | `BIF`, `CLP`, `DJF`, `GNF`, `JPY`, `KMF`, `KRW`, `MGA`, `PYG`, `RWF`, `UGX`, `VND`, `VUV`, `XAF`, `XOF`, `XPF` |
+| **0 decimals** | `10^0` | `BIF`, `CLP`, `DJF`, `GNF`, `ISK`, `JPY`, `KMF`, `KRW`, `MGA`*, `PYG`, `RWF`, `UGX`, `VND`, `VUV`, `XAF`, `XOF`, `XPF` |
 | **2 decimals** | `10^2` | Default for all standard currencies (`USD`, `EUR`, `GBP`, `CAD`, `AUD`, `NZD`, `CHF`, `SGD`, `HKD`, etc.) |
 | **3 decimals** | `10^3` | `BHD`, `IQD`, `JOD`, `KWD`, `LYD`, `OMR`, `TND` |
+
+\* `MGA` is treated as 0-decimal per Stripe/payment-gateway settlement CSV convention (ISO-4217 defines 2 minor units).
 
 ### Fail-Closed Anomaly Codes
 
@@ -162,14 +164,16 @@ Notice how CentClear catches both the `-$15.00` short deposit (`BNK-002`), the `
 | :--- | :---: | :--- |
 | `SHORT_BANK_DEPOSIT` | `critical` | Matched bank deposit landed with less cash than the gateway payout net amount. |
 | `OVER_BANK_DEPOSIT` | `critical` | Matched bank deposit exceeded the gateway payout net amount. |
-| `MISSING_BANK_DEPOSIT` | `critical` | No bank deposit matched a gateway payout within the configured business-day lag window. |
-| `PAYOUT_SUMMARY_MISMATCH` | `critical` | Sum of Shopify transaction rows disagrees with `payouts_export.csv` summary total by even 1 cent. |
+| `MISSING_BANK_DEPOSIT` | `critical` | No bank deposit matched a non-zero gateway payout within the configured business-day lag window. |
+| `UNMATCHED_BANK_DEPOSIT` | `critical` | Bank statement contains an unmatched channel-hinted deposit with no corresponding gateway payout. |
+| `PAYOUT_SUMMARY_MISMATCH` | `critical` | Sum of Shopify transaction rows (signed net or signed fees) disagrees with `payouts_export.csv` summary total by even 1 cent. |
 | `PAYOUT_MISSING_TRANSACTIONS` | `critical` | Payout appears in `payouts_export.csv` with no corresponding rows in `payout_transactions_export.csv`. |
-| `LINE_MATH_MISMATCH` | `critical` | Single CSV row fails integer identity `gross_minor + fee_minor == net_minor`. |
+| `PAYOUT_COMPONENT_MISMATCH` | `critical` | Sum of categorized payout components (`gross + refunds + fees + adjustments + reserve + tax`) disagrees with `net_minor`. |
+| `LINE_MATH_MISMATCH` | `critical` | Single CSV row fails integer fee/net identity or contains an invalid sign-flipped charge fee (`net > gross`). |
 | `DUPLICATE_PAYOUT_ID` | `critical` | Same `(channel, payout_id)` appears more than once in input files. |
 | `DUPLICATE_TRANSACTION_ID` | `critical` | Duplicate transaction ID detected in Stripe balance export. |
-| `UNKNOWN_TRANSACTION_TYPE` | `warning` | Unrecognized gateway transaction type encountered (preserved fail-closed rather than silently dropped). |
-| `FEE_RATE_DRIFT` | `warning` | Effective fee rate (`abs(fees) * 10000 // gross`) exceeds `--max-fee-bps`. |
+| `UNKNOWN_TRANSACTION_TYPE` | `critical` | Unrecognized gateway transaction type encountered (preserved fail-closed in `unknown_minor` and breaks clearing proof). |
+| `FEE_RATE_DRIFT` | `warning` | Effective fee rate rounded half-up `(abs(fees) * 10000 + gross // 2) // gross` exceeds `--max-fee-bps`. |
 | `NEGATIVE_PAYOUT_CLAWBACK` | `warning` | Gateway payout net is negative (bank debit / clawback). |
 | `DISPUTE_CHARGEBACK` | `warning` | Dispute or chargeback line item surfaced for drill-down review. |
 

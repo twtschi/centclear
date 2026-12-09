@@ -49,6 +49,7 @@ def reconcile_payouts(
     max_lag_business_days: int = 5,
     max_fee_bps: int = 400,
     opening_balances: dict[tuple[str, str], int] | None = None,
+    actual_ending_balances: dict[tuple[str, str], int] | None = None,
 ) -> ReconciliationResult:
     """Reconcile gateway payouts against bank deposits to the exact integer cent.
 
@@ -110,7 +111,7 @@ def reconcile_payouts(
 
     # Phase 2: Exact 1-to-1 by amount + window (prefer channel hint + smallest lag)
     for i, p in enumerate(payouts):
-        if i in matched_payout_indices:
+        if i in matched_payout_indices or p.net_minor == 0:
             continue
         best2: tuple[int, int, BankDeposit, int] | None = None
         for d in bank_deposits:
@@ -148,7 +149,7 @@ def reconcile_payouts(
     # Phase 3: Exact many-to-1 batch match (2..4 unmatched same-channel payouts == 1 bank deposit)
     unmatched_by_group: dict[tuple[str, str], list[int]] = defaultdict(list)
     for i, p in enumerate(payouts):
-        if i not in matched_payout_indices:
+        if i not in matched_payout_indices and p.net_minor != 0:
             unmatched_by_group[(p.channel, p.currency)].append(i)
 
     for (channel, currency), idxs in sorted(unmatched_by_group.items()):
@@ -209,10 +210,15 @@ def reconcile_payouts(
             hint_hit = _channel_hint_matches(p.channel, d)
             if not (ref_hit or hint_hit):
                 continue
-            # Require same sign and variance within 25% of payout unless explicit ref match
+            # Require same sign, non-zero payout, and variance within 25% unless explicit ref match
             variance = d.amount_minor - p.net_minor
-            if not ref_hit and p.net_minor != 0 and abs(variance) * 4 > abs(p.net_minor):
-                continue
+            if not ref_hit:
+                if p.net_minor == 0:
+                    continue
+                if (d.amount_minor > 0) != (p.net_minor > 0):
+                    continue
+                if abs(variance) * 4 > abs(p.net_minor):
+                    continue
             rank = 0 if ref_hit else 1
             if best_var is None or (rank, abs(variance), abs(lag)) < (best_var[0], best_var[1], best_var[2]):
                 best_var = (rank, abs(variance), abs(lag), d, lag)
@@ -262,9 +268,26 @@ def reconcile_payouts(
                 )
             )
 
-    # Phase 5: Unmatched payouts -> MISSING_BANK_DEPOSIT
+    # Phase 5: Unmatched payouts -> zero_net_no_bank_transfer (if $0) or MISSING_BANK_DEPOSIT
     for i, p in enumerate(payouts):
         if i in matched_payout_indices:
+            continue
+        if p.net_minor == 0:
+            matches.append(
+                BankMatch(
+                    payout_ids=(p.payout_id,),
+                    channel=p.channel,
+                    currency=p.currency,
+                    expected_minor=0,
+                    deposited_minor=0,
+                    variance_minor=0,
+                    deposit_id="",
+                    deposit_date="",
+                    lag_business_days=0,
+                    match_type="zero_net_no_bank_transfer",
+                    bank_reference=p.bank_reference,
+                )
+            )
             continue
         matches.append(
             BankMatch(
@@ -298,13 +321,53 @@ def reconcile_payouts(
             )
         )
 
-    # Clearing Account Roll-Forward per (channel, currency)
-    openings = opening_balances or {}
+    # Phase 6: Flag unmatched channel-hinted bank deposits (non-ecommerce bank rows stay ignored)
     groups: set[tuple[str, str]] = {(p.channel, p.currency) for p in payouts}
+    unmatched_bank_by_group: dict[tuple[str, str], int] = defaultdict(int)
+    for d in bank_deposits:
+        if d.deposit_id in used_deposit_ids:
+            continue
+        matching_channels = sorted(
+            ch for ch, cur in groups if cur == d.currency and _channel_hint_matches(ch, d)
+        )
+        if not matching_channels:
+            continue
+        matched_ch = matching_channels[0]
+        unmatched_bank_by_group[(matched_ch, d.currency)] += d.amount_minor
+        anomalies.append(
+            Anomaly(
+                code="UNMATCHED_BANK_DEPOSIT",
+                severity="critical",
+                channel=matched_ch,
+                currency=d.currency,
+                payout_id="",
+                reference_id=d.deposit_id,
+                amount_minor=d.amount_minor,
+                message=(
+                    f"Unmatched {matched_ch} bank deposit {d.deposit_id} dated {d.deposit_date} "
+                    f"({format_minor_units(d.amount_minor, d.currency)}) has no corresponding gateway payout."
+                ),
+                details={
+                    "deposit_date": d.deposit_date,
+                    "description": d.description,
+                    "reference": d.reference,
+                },
+            )
+        )
+
+    # Clearing Account Roll-Forward per (channel, currency)
+    # Non-tautological variance verifies:
+    #   (1) component decomposition: gross + refunds + fees + adjustments + reserve + tax == net_minor
+    #   (2) bank-side completeness: no unmatched channel-hinted bank deposits
+    #   (3) duplicate-payout inflation: duplicate payout IDs break clearing proof
+    #   (4) optional actual ending clearing balance check
+    openings = opening_balances or {}
+    actual_endings = actual_ending_balances or {}
     rollforwards: list[ClearingRollForward] = []
     for channel, currency in sorted(groups):
         opening = openings.get((channel, currency), 0)
-        net_activity = sum(p.net_minor for p in payouts if p.channel == channel and p.currency == currency)
+        group_payouts = [p for p in payouts if p.channel == channel and p.currency == currency]
+        net_activity = sum(p.net_minor for p in group_payouts)
         matched_dep = sum(
             m.deposited_minor for m in matches if m.channel == channel and m.currency == currency
         )
@@ -314,8 +377,63 @@ def reconcile_payouts(
             for m in matches
             if m.channel == channel and m.currency == currency
         )
-        # Proof invariant: expected_ending - opening == unmatched_payouts (variance == 0 when roll-forward ties!)
-        variance = (expected_ending - opening) - unmatched_payouts
+
+        component_variance = 0
+        seen_pids: set[str] = set()
+        duplicate_payout_minor = 0
+        for p in group_payouts:
+            if p.payout_id in seen_pids:
+                duplicate_payout_minor += p.net_minor
+            else:
+                seen_pids.add(p.payout_id)
+            if p.status != "withdrawal_transfer":
+                comp_sum = (
+                    p.gross_minor
+                    + p.refunds_minor
+                    + p.fees_minor
+                    + p.adjustments_minor
+                    + p.reserve_minor
+                    + p.tax_minor
+                )
+                comp_diff = comp_sum - p.net_minor
+                if comp_diff != 0:
+                    component_variance += comp_diff
+                    anomalies.append(
+                        Anomaly(
+                            code="PAYOUT_COMPONENT_MISMATCH",
+                            severity="critical",
+                            channel=p.channel,
+                            currency=p.currency,
+                            payout_id=p.payout_id,
+                            reference_id=p.bank_reference or p.payout_id,
+                            amount_minor=comp_diff,
+                            message=(
+                                f"Payout {p.payout_id} component sum ({format_minor_units(comp_sum, p.currency)}) "
+                                f"differs from net ({format_minor_units(p.net_minor, p.currency)}) by "
+                                f"{format_minor_units(comp_diff, p.currency)}."
+                            ),
+                            details={
+                                "component_sum_minor": comp_sum,
+                                "net_minor": p.net_minor,
+                                "unknown_minor": p.unknown_minor,
+                            },
+                        )
+                    )
+
+        unmatched_bank_dep = unmatched_bank_by_group.get((channel, currency), 0)
+        match_bridge_variance = (expected_ending - opening) - unmatched_payouts
+        ending_diff = (
+            actual_endings[(channel, currency)] - expected_ending
+            if (channel, currency) in actual_endings
+            else 0
+        )
+        variance = (
+            match_bridge_variance
+            + component_variance
+            - unmatched_bank_dep
+            - duplicate_payout_minor
+            + ending_diff
+        )
         rollforwards.append(
             ClearingRollForward(
                 channel=channel,
@@ -326,6 +444,9 @@ def reconcile_payouts(
                 expected_ending_minor=expected_ending,
                 unmatched_payouts_minor=unmatched_payouts,
                 variance_minor=variance,
+                component_variance_minor=component_variance,
+                unmatched_bank_deposits_minor=unmatched_bank_dep,
+                duplicate_payouts_minor=duplicate_payout_minor,
             )
         )
 

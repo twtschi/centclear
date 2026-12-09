@@ -161,14 +161,24 @@ def parse_shopify_transactions_csv(
             fee_raw = parse_minor_units(_get(raw, "Fee", default="0"), currency)
             net = parse_minor_units(_get(raw, "Net", default="0"), currency)
 
-            # Normalize fee as signed deduction (negative for fee charged, positive if refunded fee)
-            # In Shopify exports, Fee is typically positive when deducted: Amount - Fee == Net
-            if amount - fee_raw == net:
+            # Normalize fee as signed deduction (negative for fee charged, positive only for legitimate fee rebates).
+            # Standard Shopify payout_transactions_export.csv reports positive Fee deducted from Amount: Amount - Fee == Net.
+            # Signed-negative exports report negative Fee added to Amount: Amount + Fee == Net (with Fee < 0).
+            # Reject corrupted charge rows where Fee increases Net (e.g. Amount=100, Fee=+2.90, Net=102.90).
+            if fee_raw == 0:
+                fee_signed = 0
+                math_ok = amount == net
+            elif amount - fee_raw == net and (fee_raw > 0 or tx_type != "charge"):
                 fee_signed = -fee_raw
-            elif amount + fee_raw == net:
+                math_ok = True
+            elif amount + fee_raw == net and fee_raw < 0:
                 fee_signed = fee_raw
+                math_ok = True
             else:
-                fee_signed = -fee_raw
+                fee_signed = -abs(fee_raw) if tx_type == "charge" else -fee_raw
+                math_ok = False
+
+            if not math_ok:
                 anomalies.append(
                     Anomaly(
                         code="LINE_MATH_MISMATCH",
@@ -177,7 +187,7 @@ def parse_shopify_transactions_csv(
                         currency=currency,
                         payout_id=payout_id,
                         reference_id=order_id or checkout or f"row:{idx}",
-                        amount_minor=net - (amount - fee_raw),
+                        amount_minor=net - (amount + fee_signed),
                         message=(
                             f"Shopify row {idx} (order {order_id}) math mismatch: "
                             f"amount={amount}, fee={fee_raw}, net={net}."
@@ -279,9 +289,28 @@ def parse_shopify_dual_csv(
             if matched_lines:
                 tx_net_sum = sum(l.net_minor for l in matched_lines)
                 tx_fee_sum = sum(l.fee_minor for l in matched_lines)
-                expected_fee_signed = -abs(s.fees_minor) if s.fees_minor != 0 else 0
+                # Official Shopify payouts_export.csv reports signed Fees (negative when deducted).
+                # Only negate a positive summary fee if summary row itself uses unsigned-deduction math.
+                sum_other = (
+                    s.charges_minor
+                    + s.refunds_minor
+                    + s.adjustments_minor
+                    + s.marketplace_tax_minor
+                    + s.advances_minor
+                    + s.reserved_funds_minor
+                    + s.retried_minor
+                )
+                if (
+                    s.fees_minor > 0
+                    and sum_other - s.fees_minor == s.total_minor
+                    and sum_other + s.fees_minor != s.total_minor
+                ):
+                    expected_fee_signed = -s.fees_minor
+                else:
+                    expected_fee_signed = s.fees_minor
+
                 net_diff = tx_net_sum - s.total_minor
-                fee_diff = abs(tx_fee_sum) - abs(s.fees_minor)
+                fee_diff = tx_fee_sum - expected_fee_signed
 
                 if net_diff != 0 or fee_diff != 0:
                     anomalies.append(
@@ -296,36 +325,38 @@ def parse_shopify_dual_csv(
                             message=(
                                 f"Shopify dual-CSV cross-check failed for payout {s.payout_id}: "
                                 f"tx_net_sum={tx_net_sum} vs summary_total={s.total_minor} (diff={net_diff}); "
-                                f"tx_fee_abs={abs(tx_fee_sum)} vs summary_fee_abs={abs(s.fees_minor)} (diff={fee_diff})."
+                                f"tx_fee_sum={tx_fee_sum} vs summary_fee={expected_fee_signed} (diff={fee_diff})."
                             ),
                             details={
                                 "tx_net_sum_minor": tx_net_sum,
                                 "summary_total_minor": s.total_minor,
                                 "net_diff_minor": net_diff,
-                                "tx_fee_abs_minor": abs(tx_fee_sum),
-                                "summary_fee_abs_minor": abs(s.fees_minor),
+                                "tx_fee_sum_minor": tx_fee_sum,
+                                "summary_fee_minor": expected_fee_signed,
                                 "fee_diff_minor": fee_diff,
                             },
                         )
                     )
                 gross = sum(l.gross_minor for l in matched_lines if l.tx_type == "charge")
                 refunds = sum(l.gross_minor for l in matched_lines if l.tx_type == "refund")
-                fees = tx_fee_sum
+                fees = tx_fee_sum + sum(l.gross_minor for l in matched_lines if l.tx_type == "fee")
                 adjustments = sum(
                     l.gross_minor for l in matched_lines if l.tx_type in ("adjustment", "dispute")
                 )
                 reserves = sum(l.gross_minor for l in matched_lines if l.tx_type == "reserve")
+                unknown_minor = sum(l.gross_minor for l in matched_lines if l.category == "unknown")
             else:
                 gross = s.charges_minor
                 refunds = s.refunds_minor
                 fees = -abs(s.fees_minor) if s.fees_minor > 0 else s.fees_minor
                 adjustments = s.adjustments_minor + s.advances_minor + s.retried_minor
                 reserves = s.reserved_funds_minor
+                unknown_minor = 0
                 if tx_lines:
                     anomalies.append(
                         Anomaly(
                             code="PAYOUT_MISSING_TRANSACTIONS",
-                            severity="warning",
+                            severity="critical",
                             channel="shopify",
                             currency=s.currency,
                             payout_id=s.payout_id,
@@ -351,6 +382,7 @@ def parse_shopify_dual_csv(
                     status=s.status,
                     bank_reference=s.bank_reference,
                     lines=tuple(matched_lines),
+                    unknown_minor=unknown_minor,
                 )
             )
 
@@ -377,9 +409,10 @@ def parse_shopify_dual_csv(
             pdate = max(l.tx_date for l in group)
             gross = sum(l.gross_minor for l in group if l.tx_type == "charge")
             refunds = sum(l.gross_minor for l in group if l.tx_type == "refund")
-            fees = sum(l.fee_minor for l in group)
+            fees = sum(l.fee_minor for l in group) + sum(l.gross_minor for l in group if l.tx_type == "fee")
             adjustments = sum(l.gross_minor for l in group if l.tx_type in ("adjustment", "dispute"))
             reserves = sum(l.gross_minor for l in group if l.tx_type == "reserve")
+            unknown_minor = sum(l.gross_minor for l in group if l.category == "unknown")
             net_sum = sum(l.net_minor for l in group)
             records.append(
                 PayoutRecord(
@@ -396,6 +429,7 @@ def parse_shopify_dual_csv(
                     net_minor=net_sum,
                     status="paid",
                     lines=tuple(group),
+                    unknown_minor=unknown_minor,
                 )
             )
 

@@ -14,11 +14,18 @@ def render_json(result: ReconciliationResult) -> str:
 
 
 def render_markdown(result: ReconciliationResult) -> str:
+    act_count = sum(1 for p in result.payouts if p.status == "activity_clearing")
+    bank_count = len(result.payouts) - act_count
+    payouts_label = (
+        f"{len(result.payouts)} ({bank_count} bank-settlement payouts + {act_count} activity-clearing ledger)"
+        if act_count > 0
+        else str(len(result.payouts))
+    )
     lines: list[str] = [
         "# CentClear Reconciliation Audit Report",
         "",
         "## Executive Summary",
-        f"- **Payouts Processed**: {len(result.payouts)}",
+        f"- **Payouts Processed**: {payouts_label}",
         f"- **Bank Deposits Loaded**: {len(result.bank_deposits)}",
         f"- **Total Anomalies Flagged**: {len(result.anomalies)} "
         f"(Critical: {sum(1 for a in result.anomalies if a.severity == 'critical')})",
@@ -83,6 +90,7 @@ def write_summary_csv(result: ReconciliationResult, path: str | Path) -> None:
         "adjustments",
         "reserve",
         "tax",
+        "unknown",
         "net",
         "bank_reference",
         "status",
@@ -102,6 +110,7 @@ def write_summary_csv(result: ReconciliationResult, path: str | Path) -> None:
                 "adjustments": format_minor_units(p.adjustments_minor, p.currency),
                 "reserve": format_minor_units(p.reserve_minor, p.currency),
                 "tax": format_minor_units(p.tax_minor, p.currency),
+                "unknown": format_minor_units(p.unknown_minor, p.currency),
                 "net": format_minor_units(p.net_minor, p.currency),
                 "bank_reference": p.bank_reference,
                 "status": p.status,
