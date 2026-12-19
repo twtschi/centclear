@@ -7,6 +7,8 @@
 
 **Deterministic, local-first, integer-cent payout reconciliation and fee anomaly audit CLI for ecommerce and payment gateway CSV exports.**
 
+> **Ready-to-Use Hosted API & Remote MCP Service:** Want instant integer-cent payout settlement verification from automation scripts or AI agents? Use our live deployed REST API & Remote MCP server at **[OpenBot Tools Pro Portal — CentClear](https://openbot-pro-portal.stst55.workers.dev/?service=centclear)** (free instant Sandbox Key, 30 req/hr, no credit card).
+
 Payment gateways lump gross sales, processing fees, refunds, disputes, and adjustments into multi-day net bank transfers. Spreadsheets drift by pennies from floating-point rounding and fragile VLOOKUPs, while summary-only connectors rarely verify whether the exact net cash actually landed in the bank.
 
 CentClear reconciles gateway payout CSV exports directly against bank statement CSV exports using **strict ISO-4217 integer minor-unit arithmetic (`int`, zero `float`)** — locally on your machine, with zero runtime dependencies and zero network calls.
@@ -270,6 +272,43 @@ pytest -v
 
 ---
 
-## Offline Browser Workbench & Local MCP
+## Hosted REST API & Remote MCP Service
 
-Looking for a zero-upload multi-file browser workbench or Local MCP Server integration? See [CentClear Early Access](https://twtschi.github.io/tools-early-access/centclear/).
+CentClear is MIT open source for local-first CSV reconciliation with zero network calls. When you want a ready-to-call stateless HTTPS endpoint or Remote MCP tool to verify settlement math (`gross - fee - refund == net`) from scripts or AI assistants (Claude Desktop, Cursor, OpenBot), use our live deployed gateway:
+
+- **Live Service Portal & Free Sandbox Key**: [https://openbot-pro-portal.stst55.workers.dev/?service=centclear](https://openbot-pro-portal.stst55.workers.dev/?service=centclear)
+- **Hosted REST API**: `POST https://openbot-pro-portal.stst55.workers.dev/api/centclear/v1/reconcile-batch`
+- **Remote MCP (Streamable HTTP JSON-RPC 2.0)**: `https://openbot-pro-portal.stst55.workers.dev/mcp/centclear` (tool: `reconcile_payout_batch`)
+
+### Quick REST Example
+
+```bash
+curl -X POST "https://openbot-pro-portal.stst55.workers.dev/api/centclear/v1/reconcile-batch" \
+  -H "Authorization: Bearer sk_test_YOUR_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"currency":"USD","records":[{"id":"PO-1001","grossCents":125000,"feeCents":18750,"refundCents":5000,"reportedNetCents":101250}]}'
+```
+
+### Remote MCP Client Config (`mcpServers`)
+
+```json
+{
+  "mcpServers": {
+    "centclear": {
+      "url": "https://openbot-pro-portal.stst55.workers.dev/mcp/centclear",
+      "headers": {
+        "Authorization": "Bearer sk_test_YOUR_KEY"
+      }
+    }
+  }
+}
+```
+
+### Self-Host vs Hosted Service
+
+| Capability | Self-Host CLI (MIT / GitHub) | Hosted API & Remote MCP Portal |
+| :--- | :---: | :---: |
+| Local-only Shopify / Stripe / Bank CSV file reconciliation (0 uploads) | ✓ | — |
+| Instant stateless HTTPS REST API (`/api/centclear/v1/reconcile-batch`) | — | ✓ |
+| Zero-setup Remote MCP Server (`/mcp/centclear`) for AI agents | — | ✓ |
+| Unified API key & hourly quota management (Sandbox 30 req/hr free) | — | ✓ |
